@@ -1,0 +1,89 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+
+# Fork-only: builds the images of a `<upstream>-meshy.N` tag and pushes them to ECR as
+# meshyai/kai-scheduler-<service>:<tag>. ECR replicates them to ap-northeast-1 and to the
+# Beijing ACR. The upstream publishing workflow (push-artifacts.yaml) targets the upstream
+# ghcr.io registry and cannot succeed in this fork.
+name: Meshy - Build images to ECR
+on:
+  push:
+    tags:
+      - 'v*-meshy.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meshy-build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_ACCOUNT_ID: "133081291590"
+  AWS_REGION: us-west-2
+  # make composes each image as <ECR_REPO_PREFIX>-<service>:<tag>. ECR cannot nest a namespace
+  # under meshyai/, hence the flattened name.
+  ECR_REPO_PREFIX: 133081291590.dkr.ecr.us-west-2.amazonaws.com/meshyai/kai-scheduler
+  # The services that have an ECR repository (taichi-dev/deployments,
+  # terraform/envs/prod/ecr-pull-iam/kai-scheduler-ecr.tf). A push to any other name fails.
+  SERVICES: >-
+    admission binder helm-hooks nodescaleadjuster numa-placement-exporter operator
+    podgroupcontroller podgrouper queuecontroller resourcereservation scalingpod scheduler
+
+jobs:
+  build-and-push:
+    name: Build & Push
+    if: github.repository == 'taichi-dev/KAI-Scheduler'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.8'
+
+      - name: Configure ECR credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/app-ci-kai-scheduler
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Docker build & push
+        run: |
+          make $SERVICES \
+            DOCKER_BUILD_PLATFORM=linux/amd64,linux/arm64 \
+            DOCKER_REPO_BASE="$ECR_REPO_PREFIX" \
+            'DOCKER_REPO_FULL=$(DOCKER_REPO_BASE)-$(SERVICE_NAME)' \
+            VERSION="$GITHUB_REF_NAME" \
+            DOCKER_BUILDX_ADDITIONAL_ARGS=--push
+
+      - name: Report image digests
+        run: |
+          {
+            echo "Source commit: $GITHUB_SHA"
+            echo
+            echo "| Image | Digest |"
+            echo "|---|---|"
+            for service in $SERVICES; do
+              image="$ECR_REPO_PREFIX-$service:$GITHUB_REF_NAME"
+              digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}' | tr -d '"')
+              echo "| \`$image\` | \`$digest\` |"
+            done
+            echo
+            echo "The ap-northeast-1 and Beijing ACR copies arrive by replication; confirm the digest there before changing an image pin."
+          } >> "$GITHUB_STEP_SUMMARY"
