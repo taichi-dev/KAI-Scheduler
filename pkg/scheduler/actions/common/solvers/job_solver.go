@@ -30,6 +30,7 @@ type JobSolver struct {
 	actionType           framework.ActionType
 	actionBudget         *ActionSearchBudget
 	failedScenarios      sets.Set[scenarioFingerprint]
+	minimizeVictims      bool
 }
 
 type solvingState struct {
@@ -55,6 +56,18 @@ func NewJobsSolver(
 		actionType:           action,
 		actionBudget:         budget,
 	}
+}
+
+// MinimizeVictims makes the solver shrink the victim set of the solution it returns: it
+// re-simulates the solved scenario with fewer evictions and keeps the smallest set that still
+// solves it. Worth its extra simulations where a needless victim is costly, as in consolidation,
+// which restarts every job it moves.
+//
+// The solution validator is called on scenarios of which only part of the victims is evicted, so
+// it has to judge victims by their simulated state.
+func (s *JobSolver) MinimizeVictims() *JobSolver {
+	s.minimizeVictims = true
+	return s
 }
 
 func newUnlimitedActionSearchBudget(action framework.ActionType) *ActionSearchBudget {
@@ -298,13 +311,15 @@ func (s *JobSolver) probeAtK(
 ) *SearchResult {
 	pendingTasks := tasksToAllocate[:k]
 	partialPendingJob := getPartialJobRepresentative(pendingJob, pendingTasks)
-	return s.solvePartialJob(ssn, state, partialPendingJob, jobBudget, availableGenerator, generatorBudget, k)
+	isFinalProbe := k == len(tasksToAllocate)
+	return s.solvePartialJob(
+		ssn, state, partialPendingJob, jobBudget, availableGenerator, generatorBudget, k, isFinalProbe)
 }
 
 func (s *JobSolver) solvePartialJob(
 	ssn *framework.Session, state *solvingState, partialPendingJob *podgroup_info.PodGroupInfo,
 	jobBudget *jobSearchBudget, availableGenerator framework.ScenarioGeneratorRegistration,
-	generatorBudget *generatorSearchBudget, probeK int,
+	generatorBudget *generatorSearchBudget, probeK int, isFinalProbe bool,
 ) *SearchResult {
 	if jobBudget == nil {
 		jobBudget = newUnlimitedActionSearchBudget(s.actionType).BeginJob()
@@ -356,6 +371,13 @@ func (s *JobSolver) solvePartialJob(
 		scenarioSolver := newByPodSolver(feasibleNodeMap, s.solutionValidatorWithMetrics(generatorName, &validatorRejected),
 			ssn.AllowConsolidatingReclaim(),
 			s.actionType)
+		// Only the final probe's evictions are carried out, so earlier probes are left as they are.
+		if isFinalProbe && s.minimizeVictims {
+			scenarioSolver.victimMinimization = &victimMinimization{
+				validator:  s.solutionValidator,
+				shouldStop: jobBudget.Exhausted,
+			}
+		}
 
 		log.InfraLogger.V(5).Do(func() {
 			log.InfraLogger.Infof("Trying to solve scenario: %s", scenarioToSolve)
