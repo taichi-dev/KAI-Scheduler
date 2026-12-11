@@ -40,6 +40,7 @@ import (
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/predicates"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/priority"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/proportion"
+	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/queueslot"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/ray"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/reflectjoborder"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/resourcetype"
@@ -70,6 +71,7 @@ func InitDefaultPlugins() {
 	framework.RegisterPluginBuilder("subgrouporder", subgrouporder.New)
 	framework.RegisterPluginBuilder("dynamicresources", dynamicresources.New)
 	framework.RegisterPluginBuilder("topology", topology.New)
+	framework.RegisterPluginBuilder(queueslot.Name, queueslot.New)
 
 	// Plugins for Queues
 	framework.RegisterPluginBuilder("proportion", proportion.New)

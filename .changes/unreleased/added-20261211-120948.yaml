@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+  queueslot plugin: an annotation moves a pending PodGroup to another slot in its queue's job order
+custom:
+  Author: "knight42"
+  Issue: "7"
